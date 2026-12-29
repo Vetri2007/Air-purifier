@@ -1,0 +1,456 @@
+
+import sqlite3
+import random
+import hashlib
+from datetime import datetime
+
+# Database connection
+conn = sqlite3.connect("banking.db")
+cursor = conn.cursor()
+
+# Create accounts table
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS accounts (
+    account_no INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    pin TEXT NOT NULL,
+    balance REAL DEFAULT 0
+)
+""")
+
+# Create transaction table
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS transactions (
+    transaction_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_no INTEGER,
+    transaction_type TEXT,
+    amount REAL,
+    details TEXT,
+    date TEXT,
+    FOREIGN KEY(account_no) REFERENCES accounts(account_no)
+)
+""")
+
+conn.commit()
+
+
+# Hash PIN
+def hash_pin(pin):
+    return hashlib.sha256(pin.encode()).hexdigest()
+
+
+# Record transaction
+def record_transaction(account_no, transaction_type, amount, details):
+    cursor.execute("""
+    INSERT INTO transactions
+    (account_no, transaction_type, amount, details, date)
+    VALUES (?, ?, ?, ?, ?)
+    """, (
+        account_no,
+        transaction_type,
+        amount,
+        details,
+        datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    ))
+    conn.commit()
+
+
+# Verify account
+def verify_account(account_no, pin):
+    cursor.execute("""
+    SELECT * FROM accounts
+    WHERE account_no=? AND pin=?
+    """, (account_no, hash_pin(pin)))
+
+    return cursor.fetchone()
+
+
+# Create account
+def create_account():
+    print("\n===== CREATE BANK ACCOUNT =====")
+
+    name = input("Enter account holder name: ").strip()
+    pin = input("Create a 4-digit PIN: ")
+
+    if not name:
+        print("Name cannot be empty.")
+        return
+
+    if not (pin.isdigit() and len(pin) == 4):
+        print("PIN must contain exactly 4 digits.")
+        return
+
+    try:
+        deposit = float(input("Initial deposit amount: "))
+
+        if deposit < 0:
+            print("Invalid deposit.")
+            return
+
+    except ValueError:
+        print("Enter a valid amount.")
+        return
+
+    account_no = random.randint(10000000, 99999999)
+
+    cursor.execute("""
+    INSERT INTO accounts
+    (account_no, name, pin, balance)
+    VALUES (?, ?, ?, ?)
+    """, (account_no, name, hash_pin(pin), deposit))
+
+    conn.commit()
+
+    if deposit > 0:
+        record_transaction(
+            account_no, "Initial Deposit", deposit,
+            "Account opening deposit"
+        )
+
+    print("\nAccount created successfully!")
+    print("Your Account Number:", account_no)
+
+
+# Deposit money
+def deposit_money():
+    print("\n===== DEPOSIT MONEY =====")
+
+    try:
+        account_no = int(input("Enter account number: "))
+        pin = input("Enter PIN: ")
+
+        account = verify_account(account_no, pin)
+
+        if not account:
+            print("Invalid account number or PIN.")
+            return
+
+        amount = float(input("Enter deposit amount: "))
+
+        if amount <= 0:
+            print("Amount must be greater than zero.")
+            return
+
+        cursor.execute("""
+        UPDATE accounts
+        SET balance = balance + ?
+        WHERE account_no=?
+        """, (amount, account_no))
+
+        conn.commit()
+
+        record_transaction(
+            account_no, "Deposit", amount, "Cash deposit"
+        )
+
+        print("Deposit successful!")
+        print("Deposited Amount: Rs.", amount)
+
+    except ValueError:
+        print("Invalid input.")
+
+
+# Withdraw money
+def withdraw_money():
+    print("\n===== WITHDRAW MONEY =====")
+
+    try:
+        account_no = int(input("Enter account number: "))
+        pin = input("Enter PIN: ")
+
+        account = verify_account(account_no, pin)
+
+        if not account:
+            print("Invalid account number or PIN.")
+            return
+
+        amount = float(input("Enter withdrawal amount: "))
+
+        if amount <= 0:
+            print("Invalid amount.")
+            return
+
+        if amount > account[3]:
+            print("Insufficient balance!")
+            return
+
+        cursor.execute("""
+        UPDATE accounts
+        SET balance = balance - ?
+        WHERE account_no=?
+        """, (amount, account_no))
+
+        conn.commit()
+
+        record_transaction(
+            account_no, "Withdrawal", amount, "Cash withdrawal"
+        )
+
+        print("Withdrawal successful!")
+        print("Withdrawn Amount: Rs.", amount)
+
+    except ValueError:
+        print("Invalid input.")
+
+
+# Check balance
+def check_balance():
+    print("\n===== CHECK BALANCE =====")
+
+    try:
+        account_no = int(input("Enter account number: "))
+        pin = input("Enter PIN: ")
+
+        account = verify_account(account_no, pin)
+
+        if account:
+            print("Account Holder:", account[1])
+            print("Account Number:", account[0])
+            print("Available Balance: Rs.", account[3])
+        else:
+            print("Invalid account details.")
+
+    except ValueError:
+        print("Invalid account number.")
+
+
+# Transfer money
+def transfer_money():
+    print("\n===== MONEY TRANSFER =====")
+
+    try:
+        sender = int(input("Enter your account number: "))
+        pin = input("Enter your PIN: ")
+
+        account = verify_account(sender, pin)
+
+        if not account:
+            print("Invalid account details.")
+            return
+
+        receiver = int(input("Enter receiver account number: "))
+
+        if sender == receiver:
+            print("Cannot transfer to the same account.")
+            return
+
+        cursor.execute(
+            "SELECT * FROM accounts WHERE account_no=?",
+            (receiver,)
+        )
+
+        receiver_account = cursor.fetchone()
+
+        if not receiver_account:
+            print("Receiver account not found.")
+            return
+
+        amount = float(input("Enter transfer amount: "))
+
+        if amount <= 0:
+            print("Invalid transfer amount.")
+            return
+
+        if amount > account[3]:
+            print("Insufficient balance!")
+            return
+
+        # Transfer using a database transaction
+        with conn:
+            cursor.execute("""
+            UPDATE accounts
+            SET balance = balance - ?
+            WHERE account_no=?
+            """, (amount, sender))
+
+            cursor.execute("""
+            UPDATE accounts
+            SET balance = balance + ?
+            WHERE account_no=?
+            """, (amount, receiver))
+
+            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+            cursor.execute("""
+            INSERT INTO transactions
+            (account_no, transaction_type, amount, details, date)
+            VALUES (?, ?, ?, ?, ?)
+            """, (
+                sender, "Transfer Sent", amount,
+                f"To account {receiver}", now
+            ))
+
+            cursor.execute("""
+            INSERT INTO transactions
+            (account_no, transaction_type, amount, details, date)
+            VALUES (?, ?, ?, ?, ?)
+            """, (
+                receiver, "Transfer Received", amount,
+                f"From account {sender}", now
+            ))
+
+        print("Money transferred successfully!")
+
+    except ValueError:
+        print("Invalid input.")
+
+
+# Transaction history
+def transaction_history():
+    print("\n===== TRANSACTION HISTORY =====")
+
+    try:
+        account_no = int(input("Enter account number: "))
+        pin = input("Enter PIN: ")
+
+        account = verify_account(account_no, pin)
+
+        if not account:
+            print("Invalid account details.")
+            return
+
+        cursor.execute("""
+        SELECT transaction_type, amount, details, date
+        FROM transactions
+        WHERE account_no=?
+        ORDER BY transaction_id DESC
+        """, (account_no,))
+
+        records = cursor.fetchall()
+
+        if not records:
+            print("No transactions found.")
+            return
+
+        for record in records:
+            print("-" * 40)
+            print("Type:", record[0])
+            print("Amount: Rs.", record[1])
+            print("Details:", record[2])
+            print("Date:", record[3])
+
+    except ValueError:
+        print("Invalid input.")
+
+
+# Account information
+def account_information():
+    print("\n===== ACCOUNT INFORMATION =====")
+
+    try:
+        account_no = int(input("Enter account number: "))
+        pin = input("Enter PIN: ")
+
+        account = verify_account(account_no, pin)
+
+        if account:
+            print("Account Number:", account[0])
+            print("Account Holder:", account[1])
+            print("Balance: Rs.", account[3])
+        else:
+            print("Invalid account details.")
+
+    except ValueError:
+        print("Invalid input.")
+
+
+# Change PIN
+def change_pin():
+    print("\n===== CHANGE PIN =====")
+
+    try:
+        account_no = int(input("Enter account number: "))
+        old_pin = input("Enter current PIN: ")
+
+        account = verify_account(account_no, old_pin)
+
+        if not account:
+            print("Incorrect account details.")
+            return
+
+        new_pin = input("Enter new 4-digit PIN: ")
+
+        if not (new_pin.isdigit() and len(new_pin) == 4):
+            print("PIN must contain exactly 4 digits.")
+            return
+
+        if new_pin == old_pin:
+            print("New PIN must be different.")
+            return
+
+        cursor.execute("""
+        UPDATE accounts SET pin=?
+        WHERE account_no=?
+        """, (hash_pin(new_pin), account_no))
+
+        conn.commit()
+
+        print("PIN changed successfully!")
+
+    except ValueError:
+        print("Invalid input.")
+
+
+# Main menu
+def main():
+    while True:
+        print("\n" + "=" * 45)
+        print("       ONLINE BANKING MANAGEMENT SYSTEM")
+        print("=" * 45)
+
+        print("1. Create Bank Account")
+        print("2. Deposit Money")
+        print("3. Withdraw Money")
+        print("4. Check Balance")
+        print("5. Transfer Money")
+        print("6. Transaction History")
+        print("7. Account Information")
+        print("8. Change PIN")
+        print("9. Exit")
+
+        print("=" * 45)
+
+        choice = input("Enter your choice: ")
+
+        try:
+            if choice == "1":
+                create_account()
+
+            elif choice == "2":
+                deposit_money()
+
+            elif choice == "3":
+                withdraw_money()
+
+            elif choice == "4":
+                check_balance()
+
+            elif choice == "5":
+                transfer_money()
+
+            elif choice == "6":
+                transaction_history()
+
+            elif choice == "7":
+                account_information()
+
+            elif choice == "8":
+                change_pin()
+
+            elif choice == "9":
+                print("Thank you for using our banking system!")
+                break
+
+            else:
+                print("Invalid choice. Try again.")
+
+        except sqlite3.Error:
+            conn.rollback()
+            print("Database error. Please try again.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    finally:
+        conn.close()
