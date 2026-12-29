@@ -1,0 +1,271 @@
+
+import sqlite3
+from datetime import datetime
+
+# Database connection
+conn = sqlite3.connect("students.db")
+cursor = conn.cursor()
+
+# Create student table
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS students (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    age INTEGER,
+    department TEXT,
+    email TEXT,
+    marks REAL
+)
+""")
+conn.commit()
+
+
+# Calculate grade
+def calculate_grade(marks):
+    if marks >= 90:
+        return "A+"
+    elif marks >= 80:
+        return "A"
+    elif marks >= 70:
+        return "B"
+    elif marks >= 60:
+        return "C"
+    elif marks >= 50:
+        return "D"
+    else:
+        return "F"
+
+
+# Add student
+def add_student():
+    print("\n--- ADD NEW STUDENT ---")
+
+    name = input("Enter student name: ")
+    age = int(input("Enter age: "))
+    department = input("Enter department: ")
+    email = input("Enter email: ")
+    marks = float(input("Enter marks: "))
+
+    if not 0 <= marks <= 100 or age <= 0:
+        print("Invalid age or marks.")
+        return
+
+    cursor.execute("""
+    INSERT INTO students
+    (name, age, department, email, marks)
+    VALUES (?, ?, ?, ?, ?)
+    """, (name, age, department, email, marks))
+
+    conn.commit()
+    print("Student added successfully!")
+
+
+# View all students
+def view_students():
+    print("\n--- STUDENT RECORDS ---")
+
+    cursor.execute("SELECT * FROM students")
+    students = cursor.fetchall()
+
+    if not students:
+        print("No student records found.")
+        return
+
+    for student in students:
+        print("\nID:", student[0])
+        print("Name:", student[1])
+        print("Age:", student[2])
+        print("Department:", student[3])
+        print("Email:", student[4])
+        print("Marks:", student[5])
+        print("Grade:", calculate_grade(student[5]))
+
+
+# Search student
+def search_student():
+    student_id = input("Enter student ID: ")
+
+    cursor.execute(
+        "SELECT * FROM students WHERE id = ?",
+        (student_id,)
+    )
+
+    student = cursor.fetchone()
+
+    if student:
+        print("\nStudent Found!")
+        print("ID:", student[0])
+        print("Name:", student[1])
+        print("Age:", student[2])
+        print("Department:", student[3])
+        print("Email:", student[4])
+        print("Marks:", student[5])
+        print("Grade:", calculate_grade(student[5]))
+    else:
+        print("Student not found.")
+
+
+# Update student
+def update_student():
+    student_id = input("Enter student ID to update: ")
+
+    cursor.execute(
+        "SELECT * FROM students WHERE id = ?",
+        (student_id,)
+    )
+
+    student = cursor.fetchone()
+
+    if not student:
+        print("Student not found.")
+        return
+
+    print("Leave a field empty to keep its old value.")
+
+    name = input("New name: ") or student[1]
+    age_input = input("New age: ")
+    department = input("New department: ") or student[3]
+    email = input("New email: ") or student[4]
+    marks_input = input("New marks: ")
+
+    try:
+        age = int(age_input) if age_input else student[2]
+        marks = float(marks_input) if marks_input else student[5]
+
+        if age <= 0 or not 0 <= marks <= 100:
+            print("Invalid age or marks.")
+            return
+
+        cursor.execute("""
+        UPDATE students
+        SET name=?, age=?, department=?, email=?, marks=?
+        WHERE id=?
+        """, (name, age, department, email, marks, student_id))
+
+        conn.commit()
+        print("Student updated successfully!")
+
+    except ValueError:
+        print("Please enter valid numeric values.")
+
+
+# Delete student
+def delete_student():
+    student_id = input("Enter student ID to delete: ")
+
+    cursor.execute(
+        "SELECT * FROM students WHERE id = ?",
+        (student_id,)
+    )
+
+    if cursor.fetchone():
+        confirm = input("Are you sure? (yes/no): ")
+
+        if confirm.lower() == "yes":
+            cursor.execute(
+                "DELETE FROM students WHERE id = ?",
+                (student_id,)
+            )
+            conn.commit()
+            print("Student deleted successfully!")
+        else:
+            print("Deletion cancelled.")
+    else:
+        print("Student not found.")
+
+
+# Student statistics
+def statistics():
+    cursor.execute("SELECT COUNT(*) FROM students")
+    total = cursor.fetchone()[0]
+
+    cursor.execute("SELECT AVG(marks) FROM students")
+    average = cursor.fetchone()[0]
+
+    cursor.execute("SELECT MAX(marks) FROM students")
+    highest = cursor.fetchone()[0]
+
+    cursor.execute("SELECT MIN(marks) FROM students")
+    lowest = cursor.fetchone()[0]
+
+    print("\n--- STUDENT STATISTICS ---")
+    print("Total Students:", total)
+    print("Average Marks:", round(average, 2) if average is not None else 0)
+    print("Highest Marks:", highest if highest is not None else 0)
+    print("Lowest Marks:", lowest if lowest is not None else 0)
+
+
+# Export student report
+def export_report():
+    cursor.execute("SELECT * FROM students")
+    students = cursor.fetchall()
+
+    filename = "student_report.txt"
+
+    with open(filename, "w", encoding="utf-8") as file:
+        file.write("STUDENT MANAGEMENT REPORT\n")
+        file.write("Generated: " + datetime.now().strftime("%Y-%m-%d %H:%M") + "\n")
+        file.write("=" * 45 + "\n")
+
+        for student in students:
+            file.write(f"""
+ID: {student[0]}
+Name: {student[1]}
+Age: {student[2]}
+Department: {student[3]}
+Email: {student[4]}
+Marks: {student[5]}
+Grade: {calculate_grade(student[5])}
+{"-" * 30}
+""")
+
+    print("Report exported to", filename)
+
+
+# Main menu
+def main():
+    while True:
+        print("\n================================")
+        print("   STUDENT MANAGEMENT SYSTEM")
+        print("================================")
+        print("1. Add Student")
+        print("2. View All Students")
+        print("3. Search Student")
+        print("4. Update Student")
+        print("5. Delete Student")
+        print("6. Student Statistics")
+        print("7. Export Student Report")
+        print("8. Exit")
+        print("================================")
+
+        choice = input("Enter your choice: ")
+
+        try:
+            if choice == "1":
+                add_student()
+            elif choice == "2":
+                view_students()
+            elif choice == "3":
+                search_student()
+            elif choice == "4":
+                update_student()
+            elif choice == "5":
+                delete_student()
+            elif choice == "6":
+                statistics()
+            elif choice == "7":
+                export_report()
+            elif choice == "8":
+                print("Thank you for using the system!")
+                break
+            else:
+                print("Invalid choice. Try again.")
+
+        except ValueError:
+            print("Invalid input. Please enter correct values.")
+
+    conn.close()
+
+
+if __name__ == "__main__":
+    main()
