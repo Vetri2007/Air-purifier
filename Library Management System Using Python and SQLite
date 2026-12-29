@@ -1,0 +1,377 @@
+
+import sqlite3
+from datetime import date, timedelta
+
+# Database connection
+conn = sqlite3.connect("library.db")
+cursor = conn.cursor()
+
+# Create books table
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS books (
+    book_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    author TEXT NOT NULL,
+    category TEXT,
+    quantity INTEGER NOT NULL
+)
+""")
+
+# Create issue records table
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS issues (
+    issue_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_id INTEGER,
+    student_name TEXT NOT NULL,
+    issue_date TEXT,
+    return_date TEXT,
+    status TEXT DEFAULT 'Issued',
+    FOREIGN KEY(book_id) REFERENCES books(book_id)
+)
+""")
+
+conn.commit()
+
+
+# Add book
+def add_book():
+    print("\n--- ADD NEW BOOK ---")
+
+    title = input("Book title: ")
+    author = input("Author name: ")
+    category = input("Category: ")
+
+    try:
+        quantity = int(input("Quantity: "))
+        if quantity <= 0:
+            print("Quantity must be positive.")
+            return
+    except ValueError:
+        print("Invalid quantity.")
+        return
+
+    cursor.execute("""
+    INSERT INTO books (title, author, category, quantity)
+    VALUES (?, ?, ?, ?)
+    """, (title, author, category, quantity))
+
+    conn.commit()
+    print("Book added successfully!")
+
+
+# Display books
+def view_books():
+    cursor.execute("SELECT * FROM books")
+    books = cursor.fetchall()
+
+    print("\n--- AVAILABLE BOOKS ---")
+
+    if not books:
+        print("No books found.")
+        return
+
+    for book in books:
+        print("-" * 35)
+        print("Book ID:", book[0])
+        print("Title:", book[1])
+        print("Author:", book[2])
+        print("Category:", book[3])
+        print("Quantity:", book[4])
+
+
+# Search book
+def search_book():
+    title = input("Enter book title: ")
+
+    cursor.execute(
+        "SELECT * FROM books WHERE title LIKE ?",
+        ('%' + title + '%',)
+    )
+
+    books = cursor.fetchall()
+
+    if books:
+        for book in books:
+            print(book)
+    else:
+        print("Book not found.")
+
+
+# Update book
+def update_book():
+    try:
+        book_id = int(input("Enter book ID: "))
+
+        cursor.execute(
+            "SELECT * FROM books WHERE book_id = ?",
+            (book_id,)
+        )
+
+        book = cursor.fetchone()
+
+        if not book:
+            print("Book not found.")
+            return
+
+        title = input("New title (blank to keep): ") or book[1]
+        author = input("New author (blank to keep): ") or book[2]
+        category = input("New category (blank to keep): ") or book[3]
+
+        quantity_input = input("New quantity (blank to keep): ")
+        quantity = int(quantity_input) if quantity_input else book[4]
+
+        if quantity < 0:
+            print("Quantity cannot be negative.")
+            return
+
+        cursor.execute("""
+        UPDATE books
+        SET title=?, author=?, category=?, quantity=?
+        WHERE book_id=?
+        """, (title, author, category, quantity, book_id))
+
+        conn.commit()
+        print("Book updated successfully!")
+
+    except ValueError:
+        print("Invalid input.")
+
+
+# Delete book
+def delete_book():
+    try:
+        book_id = int(input("Enter book ID: "))
+
+        cursor.execute(
+            "SELECT * FROM books WHERE book_id = ?",
+            (book_id,)
+        )
+
+        if not cursor.fetchone():
+            print("Book not found.")
+            return
+
+        cursor.execute("""
+        SELECT COUNT(*) FROM issues
+        WHERE book_id=? AND status='Issued'
+        """, (book_id,))
+
+        if cursor.fetchone()[0] > 0:
+            print("Cannot delete a book with active issues.")
+            return
+
+        confirm = input("Confirm deletion? (yes/no): ")
+
+        if confirm.lower() == "yes":
+            cursor.execute(
+                "DELETE FROM books WHERE book_id=?",
+                (book_id,)
+            )
+            conn.commit()
+            print("Book deleted successfully!")
+
+    except ValueError:
+        print("Invalid book ID.")
+
+
+# Issue book
+def issue_book():
+    try:
+        book_id = int(input("Enter book ID: "))
+        student = input("Enter student name: ")
+
+        if not student.strip():
+            print("Student name is required.")
+            return
+
+        cursor.execute(
+            "SELECT quantity FROM books WHERE book_id=?",
+            (book_id,)
+        )
+
+        book = cursor.fetchone()
+
+        if not book:
+            print("Book not found.")
+            return
+
+        if book[0] <= 0:
+            print("Book is not available.")
+            return
+
+        issue_date = date.today()
+        return_date = issue_date + timedelta(days=14)
+
+        cursor.execute("""
+        INSERT INTO issues
+        (book_id, student_name, issue_date, return_date)
+        VALUES (?, ?, ?, ?)
+        """, (
+            book_id,
+            student,
+            str(issue_date),
+            str(return_date)
+        ))
+
+        cursor.execute("""
+        UPDATE books SET quantity = quantity - 1
+        WHERE book_id = ?
+        """, (book_id,))
+
+        conn.commit()
+
+        print("Book issued successfully!")
+        print("Return by:", return_date)
+
+    except ValueError:
+        print("Invalid book ID.")
+
+
+# Return book
+def return_book():
+    try:
+        issue_id = int(input("Enter issue ID: "))
+
+        cursor.execute("""
+        SELECT book_id, return_date, status
+        FROM issues WHERE issue_id=?
+        """, (issue_id,))
+
+        issue = cursor.fetchone()
+
+        if not issue:
+            print("Issue record not found.")
+            return
+
+        if issue[2] == "Returned":
+            print("This book has already been returned.")
+            return
+
+        today = date.today()
+        due_date = date.fromisoformat(issue[1])
+
+        late_days = max(0, (today - due_date).days)
+        fine = late_days * 5
+
+        cursor.execute("""
+        UPDATE issues SET status='Returned'
+        WHERE issue_id=?
+        """, (issue_id,))
+
+        cursor.execute("""
+        UPDATE books SET quantity=quantity+1
+        WHERE book_id=?
+        """, (issue[0],))
+
+        conn.commit()
+
+        print("Book returned successfully!")
+        print("Late days:", late_days)
+        print("Fine: Rs.", fine)
+
+    except ValueError:
+        print("Invalid issue ID.")
+
+
+# View issue records
+def view_issues():
+    cursor.execute("""
+    SELECT issue_id, book_id, student_name,
+           issue_date, return_date, status
+    FROM issues
+    ORDER BY issue_id DESC
+    """)
+
+    records = cursor.fetchall()
+
+    print("\n--- ISSUE RECORDS ---")
+
+    if not records:
+        print("No issue records found.")
+        return
+
+    for record in records:
+        print("-" * 35)
+        print("Issue ID:", record[0])
+        print("Book ID:", record[1])
+        print("Student:", record[2])
+        print("Issue Date:", record[3])
+        print("Return Date:", record[4])
+        print("Status:", record[5])
+
+
+# Library statistics
+def statistics():
+    cursor.execute("SELECT COUNT(*) FROM books")
+    total_books = cursor.fetchone()[0]
+
+    cursor.execute("SELECT SUM(quantity) FROM books")
+    available = cursor.fetchone()[0] or 0
+
+    cursor.execute("""
+    SELECT COUNT(*) FROM issues WHERE status='Issued'
+    """)
+    issued = cursor.fetchone()[0]
+
+    cursor.execute("""
+    SELECT COUNT(*) FROM issues WHERE status='Returned'
+    """)
+    returned = cursor.fetchone()[0]
+
+    print("\n--- LIBRARY STATISTICS ---")
+    print("Book titles:", total_books)
+    print("Available copies:", available)
+    print("Currently issued:", issued)
+    print("Books returned:", returned)
+
+
+# Main menu
+def main():
+    while True:
+        print("\n" + "=" * 40)
+        print("       LIBRARY MANAGEMENT SYSTEM")
+        print("=" * 40)
+
+        print("1. Add Book")
+        print("2. View Books")
+        print("3. Search Book")
+        print("4. Update Book")
+        print("5. Delete Book")
+        print("6. Issue Book")
+        print("7. Return Book")
+        print("8. View Issue Records")
+        print("9. Library Statistics")
+        print("10. Exit")
+
+        choice = input("\nEnter your choice: ")
+
+        if choice == "1":
+            add_book()
+        elif choice == "2":
+            view_books()
+        elif choice == "3":
+            search_book()
+        elif choice == "4":
+            update_book()
+        elif choice == "5":
+            delete_book()
+        elif choice == "6":
+            issue_book()
+        elif choice == "7":
+            return_book()
+        elif choice == "8":
+            view_issues()
+        elif choice == "9":
+            statistics()
+        elif choice == "10":
+            print("Thank you for using Library Management System!")
+            break
+        else:
+            print("Invalid choice!")
+
+    conn.close()
+
+
+if __name__ == "__main__":
+    main()
+
